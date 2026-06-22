@@ -1,0 +1,829 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>RouteWise</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link href="https://api.mapbox.com/mapbox-gl-js/v3.3.0/mapbox-gl.css" rel="stylesheet">
+<script src="https://api.mapbox.com/mapbox-gl-js/v3.3.0/mapbox-gl.js"></script>
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+:root {
+  --bg: #0e1117; --surface: #161b25; --card: #1e2535; --border: #2a3347;
+  --accent: #3d8ef0; --accent2: #f0a03d; --danger: #e05252; --success: #3dbf7a;
+  --warn: #f0a03d; --text: #e8edf5; --muted: #7a8aa8;
+  --sans: 'Inter', sans-serif; --mono: 'DM Mono', monospace;
+  --tab-h: 64px; --dest-h: 36px; --turn-h: 60px;
+}
+html, body { height: 100%; overflow: hidden; background: var(--bg); color: var(--text); font-family: var(--sans); }
+
+/* ── SCREENS ── */
+.screen { display: none; flex-direction: column; height: 100%; position: absolute; inset: 0; }
+.screen.active { display: flex; }
+
+/* ── MAP SCREEN ── */
+#map { flex: 1; width: 100%; }
+.mapboxgl-ctrl-bottom-right, .mapboxgl-ctrl-bottom-left { display: none; }
+
+.dest-bar {
+  background: rgba(14,17,23,0.95); border-bottom: 1px solid var(--border);
+  padding: 0 14px; height: var(--dest-h); display: flex; align-items: center;
+  gap: 8px; flex-shrink: 0; backdrop-filter: blur(8px);
+}
+.dest-bar svg { width: 13px; height: 13px; stroke: var(--accent2); flex-shrink: 0; }
+.dest-label { font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: .8px; white-space: nowrap; }
+.dest-val { font-size: 12px; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dest-bar.hidden { display: none; }
+
+/* ETA overlay */
+.eta-overlay {
+  position: absolute; top: 10px; left: 50%; transform: translateX(-50%);
+  background: rgba(22,27,37,0.92); border: 1px solid var(--border);
+  border-radius: 22px; padding: 6px 16px; display: flex; gap: 14px;
+  align-items: center; backdrop-filter: blur(10px); white-space: nowrap; z-index: 5;
+  pointer-events: none;
+}
+.eta-time { font-weight: 700; font-size: 17px; color: var(--accent); }
+.eta-sep  { width: 1px; height: 26px; background: var(--border); }
+.eta-arr  { font-size: 11px; color: var(--muted); }
+.eta-arr strong { display: block; font-size: 15px; font-weight: 700; color: var(--text); }
+
+/* avoid X button */
+.avoid-x {
+  position: absolute; bottom: 16px; left: 16px; z-index: 5;
+  width: 40px; height: 40px; border-radius: 50%;
+  background: var(--danger); border: none; cursor: pointer;
+  display: flex; align-items: center; justify-content: center;
+  box-shadow: 0 3px 12px rgba(224,82,82,0.5); transition: opacity .15s;
+}
+.avoid-x:hover { opacity: .85; }
+.avoid-x svg { width: 20px; height: 20px; stroke: #fff; }
+
+/* recenter button */
+.recenter-btn {
+  position: absolute; bottom: 16px; right: 16px; z-index: 5;
+  width: 40px; height: 40px; border-radius: 50%;
+  background: var(--surface); border: 1px solid var(--border); cursor: pointer;
+  display: flex; align-items: center; justify-content: center;
+  box-shadow: 0 3px 12px rgba(0,0,0,0.4); transition: all .15s;
+}
+.recenter-btn svg { width: 20px; height: 20px; stroke: var(--accent); }
+
+/* turn bar */
+.turn-bar {
+  background: var(--card); border-top: 1px solid var(--border);
+  padding: 10px 14px; display: flex; align-items: center; gap: 12px;
+  flex-shrink: 0; height: var(--turn-h);
+}
+.turn-icon { width: 36px; height: 36px; background: var(--accent); border-radius: 9px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.turn-icon svg { width: 20px; height: 20px; fill: #fff; }
+.turn-text { flex: 1; font-size: 12px; line-height: 1.4; }
+.turn-text strong { font-size: 14px; display: block; }
+.turn-dist { font-family: var(--mono); font-size: 13px; color: var(--accent); font-weight: 500; white-space: nowrap; }
+
+/* search bar */
+.search-bar {
+  background: var(--surface); border-top: 1px solid var(--border);
+  padding: 10px 14px; display: flex; gap: 8px; align-items: center; flex-shrink: 0;
+}
+.search-input {
+  flex: 1; background: var(--card); border: 1px solid var(--border);
+  border-radius: 10px; padding: 9px 12px; color: var(--text);
+  font-family: var(--sans); font-size: 13px; outline: none;
+}
+.search-input:focus { border-color: var(--accent); }
+.search-input::placeholder { color: var(--muted); }
+.go-btn {
+  background: var(--accent); border: none; border-radius: 10px;
+  color: #fff; font-family: var(--sans); font-size: 13px; font-weight: 600;
+  padding: 9px 16px; cursor: pointer; white-space: nowrap; transition: opacity .15s;
+}
+.go-btn:hover { opacity: .88; }
+.go-btn:disabled { opacity: .4; cursor: not-allowed; }
+
+/* status chip */
+.status-chip {
+  position: absolute; top: 52px; left: 50%; transform: translateX(-50%);
+  background: var(--card); border: 1px solid var(--border);
+  border-radius: 14px; padding: 4px 12px; font-size: 11px; color: var(--muted);
+  z-index: 5; pointer-events: none; white-space: nowrap;
+}
+.status-chip.gps-ok  { color: var(--success); border-color: var(--success); }
+.status-chip.gps-bad { color: var(--danger);  border-color: var(--danger);  }
+
+/* ── TABS ── */
+.tabs {
+  display: flex; border-top: 1px solid var(--border);
+  background: var(--surface); flex-shrink: 0; height: var(--tab-h);
+}
+.tab {
+  flex: 1; display: flex; flex-direction: column; align-items: center;
+  justify-content: center; padding: 6px 2px 10px; font-size: 9px;
+  color: var(--muted); cursor: pointer; gap: 3px; border: none;
+  background: none; font-family: var(--sans); transition: color .15s;
+}
+.tab.active { color: var(--accent); }
+.tab svg { width: 20px; height: 20px; }
+
+/* ── INNER SCREENS (Avoided / Trip Log / Settings) ── */
+.inner-header {
+  padding: 14px 16px 10px; display: flex; align-items: center; gap: 10px;
+  border-bottom: 1px solid var(--border); flex-shrink: 0;
+  background: var(--surface);
+}
+.inner-header h2 { font-size: 16px; font-weight: 700; }
+.inner-header .badge { margin-left: auto; font-size: 11px; color: var(--muted); }
+
+.inner-body { flex: 1; overflow-y: auto; padding: 12px 16px; background: var(--bg); }
+
+.section-label {
+  font-size: 10px; text-transform: uppercase; letter-spacing: 1px;
+  color: var(--muted); font-weight: 600; margin: 16px 0 7px;
+}
+.section-label:first-child { margin-top: 0; }
+
+/* cards */
+.card { background: var(--card); border: 1px solid var(--border); border-radius: 13px; padding: 13px 14px; margin-bottom: 8px; }
+
+/* toggle row */
+.toggle-row { display: flex; align-items: center; gap: 11px; }
+.tr-icon { width: 34px; height: 34px; border-radius: 9px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.tr-text { flex: 1; }
+.tr-text strong { font-size: 13px; display: block; }
+.tr-text span { font-size: 11px; color: var(--muted); }
+.toggle { width: 44px; height: 25px; background: var(--border); border-radius: 13px; position: relative; cursor: pointer; transition: background .2s; flex-shrink: 0; border: none; }
+.toggle.on { background: var(--accent); }
+.toggle::after { content: ''; position: absolute; width: 19px; height: 19px; background: #fff; border-radius: 50%; top: 3px; left: 3px; transition: transform .2s; }
+.toggle.on::after { transform: translateX(19px); }
+
+/* speed control */
+.speed-row { display: flex; justify-content: space-between; align-items: flex-end; margin-bottom: 11px; }
+.speed-val { font-family: var(--mono); font-size: 28px; font-weight: 700; color: var(--accent2); line-height: 1; }
+.speed-unit { font-size: 12px; color: var(--muted); margin-left: 2px; }
+input[type=range] { -webkit-appearance: none; width: 100%; height: 4px; background: var(--border); border-radius: 4px; outline: none; }
+input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 22px; height: 22px; border-radius: 50%; background: var(--accent2); cursor: pointer; border: 3px solid var(--bg); box-shadow: 0 0 0 2px var(--accent2); }
+.speed-note { font-size: 11px; color: var(--muted); margin-top: 9px; line-height: 1.5; }
+.speed-note em { color: var(--success); font-style: normal; font-weight: 600; }
+
+/* tags */
+.tag { display: inline-block; font-size: 9px; font-weight: 700; letter-spacing: .5px; text-transform: uppercase; padding: 2px 6px; border-radius: 4px; margin-top: 3px; }
+.tag-warn { background: rgba(240,160,61,0.18); color: var(--warn); }
+.tag-bad  { background: rgba(224,82,82,0.18);  color: var(--danger); }
+.tag-ok   { background: rgba(61,191,122,0.18); color: var(--success); }
+.tag-blue { background: rgba(61,142,240,0.18); color: var(--accent); }
+
+/* road items */
+.road-item { display: flex; align-items: center; gap: 11px; }
+.ri-icon { width: 34px; height: 34px; border-radius: 9px; background: rgba(224,82,82,0.15); display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.ri-icon svg { width: 17px; height: 17px; stroke: var(--danger); }
+.ri-info { flex: 1; min-width: 0; }
+.ri-name { font-size: 13px; font-weight: 600; }
+.ri-sub  { font-size: 11px; color: var(--muted); margin-top: 1px; }
+.ri-actions { display: flex; gap: 4px; flex-shrink: 0; }
+.ri-btn { background: none; border: none; cursor: pointer; padding: 5px; border-radius: 7px; color: var(--muted); transition: all .15s; }
+.ri-btn:hover { color: var(--accent2); background: rgba(240,160,61,0.12); }
+.ri-btn.del:hover { color: var(--danger); background: rgba(224,82,82,0.1); }
+.ri-btn.warn-active { color: var(--accent2); background: rgba(240,160,61,0.15); }
+.ri-btn svg { width: 17px; height: 17px; stroke: currentColor; display: block; }
+
+/* trip cards */
+.trip-title  { font-size: 14px; font-weight: 700; }
+.trip-date   { font-size: 11px; color: var(--muted); margin-top: 2px; }
+.trip-header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 10px; }
+.trip-bdg    { font-size: 10px; font-weight: 700; padding: 3px 8px; border-radius: 6px; background: rgba(61,142,240,0.15); color: var(--accent); }
+.stat-grid   { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; margin-bottom: 10px; }
+.stat-box    { background: var(--surface); border-radius: 9px; padding: 9px 10px; }
+.stat-v      { font-family: var(--mono); font-size: 18px; font-weight: 700; line-height: 1; }
+.stat-l      { font-size: 10px; color: var(--muted); margin-top: 3px; }
+.eta-compare { display: flex; align-items: center; gap: 6px; margin-bottom: 10px; padding: 8px 10px; background: var(--surface); border-radius: 9px; font-size: 11px; }
+.ec-muted    { color: var(--muted); }
+.ec-mono     { font-family: var(--mono); font-weight: 600; }
+.ec-diff     { margin-left: auto; font-weight: 700; font-size: 12px; color: var(--accent2); }
+.export-row  { display: flex; gap: 7px; }
+.exp-btn     { flex: 1; padding: 8px 4px; border-radius: 9px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font-family: var(--sans); font-size: 11px; font-weight: 600; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 5px; transition: all .15s; }
+.exp-btn:hover { border-color: var(--accent); color: var(--accent); }
+.exp-btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.exp-btn.primary:hover { opacity: .88; }
+.exp-btn svg { width: 13px; height: 13px; stroke: currentColor; }
+
+.summary-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 7px; margin-bottom: 14px; }
+.sum-box { background: var(--card); border: 1px solid var(--border); border-radius: 11px; padding: 10px; }
+
+/* profile row */
+.profile-row { display: flex; align-items: center; gap: 11px; }
+.pr-icon { width: 34px; height: 34px; border-radius: 9px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.pr-val  { font-family: var(--mono); font-size: 14px; font-weight: 600; color: var(--accent2); flex-shrink: 0; }
+
+/* empty state */
+.empty { text-align: center; padding: 36px 18px; color: var(--muted); font-size: 13px; line-height: 1.7; }
+.empty svg { width: 44px; height: 44px; stroke: var(--border); margin: 0 auto 11px; display: block; }
+
+/* toast */
+.toast {
+  position: fixed; bottom: 80px; left: 50%; transform: translateX(-50%) translateY(16px);
+  background: var(--danger); color: #fff; padding: 9px 18px; border-radius: 22px;
+  font-size: 13px; font-weight: 600; opacity: 0; transition: all .3s;
+  pointer-events: none; white-space: nowrap; z-index: 999;
+}
+.toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+/* loading overlay */
+.loading-overlay {
+  position: fixed; inset: 0; background: var(--bg);
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 16px; z-index: 9999; transition: opacity .4s;
+}
+.loading-overlay.hidden { opacity: 0; pointer-events: none; }
+.spinner { width: 40px; height: 40px; border: 3px solid var(--border); border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.loading-text { font-size: 14px; color: var(--muted); }
+
+/* GPS dot on map */
+.gps-dot { width: 16px; height: 16px; border-radius: 50%; background: var(--accent); border: 3px solid #fff; box-shadow: 0 0 0 4px rgba(61,142,240,0.3); }
+</style>
+</head>
+<body>
+
+<!-- Loading -->
+<div class="loading-overlay" id="loading">
+  <div class="spinner"></div>
+  <div class="loading-text" id="loading-text">Getting your location…</div>
+</div>
+
+<!-- ════════════════════════════════════════
+     SCREEN 1: Navigate / Map
+════════════════════════════════════════ -->
+<div class="screen active" id="screen-nav">
+  <div class="dest-bar" id="dest-bar">
+    <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round"><path d="M12 22s-8-4.5-8-11.8A8 8 0 0112 2a8 8 0 018 8.2c0 7.3-8 11.8-8 11.8z"/><circle cx="12" cy="10" r="3"/></svg>
+    <span class="dest-label">To</span>
+    <span class="dest-val" id="dest-display">Enter a destination below</span>
+  </div>
+
+  <div style="position:relative;flex:1;">
+    <div id="map"></div>
+
+    <!-- ETA overlay (hidden until routing) -->
+    <div class="eta-overlay" id="eta-overlay" style="display:none;">
+      <div><div class="eta-time" id="eta-time">--</div><div style="font-size:11px;color:var(--muted)" id="eta-speed-label">at your speed</div></div>
+      <div class="eta-sep"></div>
+      <div class="eta-arr"><span>Arrives</span><strong id="eta-arr">--:--</strong></div>
+    </div>
+
+    <!-- GPS status -->
+    <div class="status-chip" id="status-chip">Locating…</div>
+
+    <!-- Avoid X -->
+    <button class="avoid-x" id="avoid-btn" onclick="avoidCurrentRoad()" title="Never route via this road" style="display:none;">
+      <svg viewBox="0 0 24 24" fill="none" stroke-width="2.5" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+    </button>
+
+    <!-- Recenter -->
+    <button class="recenter-btn" onclick="recenter()" title="Centre on my location">
+      <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>
+    </button>
+  </div>
+
+  <!-- Turn bar (hidden until routing) -->
+  <div class="turn-bar" id="turn-bar" style="display:none;">
+    <div class="turn-icon"><svg viewBox="0 0 24 24"><path d="M7 17L17 7M17 7H7M17 7v10"/></svg></div>
+    <div class="turn-text"><strong id="turn-instruction">Continue</strong><span id="turn-road"></span></div>
+    <div class="turn-dist" id="turn-dist"></div>
+  </div>
+
+  <!-- Search -->
+  <div class="search-bar">
+    <input class="search-input" id="dest-input" type="text" placeholder="Enter destination or postcode…" autocomplete="off">
+    <button class="go-btn" id="go-btn" onclick="startRoute()">Go</button>
+  </div>
+
+  <div class="tabs" id="tabs-nav">
+    <button class="tab active" onclick="showScreen('nav')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polygon points="3 11 22 2 13 21 11 13 3 11"/></svg>Navigate</button>
+    <button class="tab" onclick="showScreen('blacklist')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"/></svg>Avoided</button>
+    <button class="tab" onclick="showScreen('trips')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>Trip Log</button>
+    <button class="tab" onclick="showScreen('prefs')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M19.07 4.93a10 10 0 010 14.14M4.93 4.93a10 10 0 000 14.14"/></svg>Settings</button>
+  </div>
+</div>
+
+<!-- ════════════════════════════════════════
+     SCREEN 2: Avoided Roads
+════════════════════════════════════════ -->
+<div class="screen" id="screen-blacklist">
+  <div class="inner-header">
+    <h2>Avoided Roads</h2>
+    <span class="badge" id="road-count">0 roads</span>
+  </div>
+  <div style="padding:10px 16px 0;font-size:12px;color:var(--muted);line-height:1.5;background:var(--bg);flex-shrink:0;">
+    🚫 <strong style="color:var(--danger)">Block</strong> — never route via this road. &nbsp;
+    ⚠️ <strong style="color:var(--accent2)">Warn</strong> — alert me but allow it.
+  </div>
+  <div class="inner-body" id="blacklist-list"></div>
+  <div class="tabs">
+    <button class="tab" onclick="showScreen('nav')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polygon points="3 11 22 2 13 21 11 13 3 11"/></svg>Navigate</button>
+    <button class="tab active" onclick="showScreen('blacklist')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"/></svg>Avoided</button>
+    <button class="tab" onclick="showScreen('trips')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>Trip Log</button>
+    <button class="tab" onclick="showScreen('prefs')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M19.07 4.93a10 10 0 010 14.14M4.93 4.93a10 10 0 000 14.14"/></svg>Settings</button>
+  </div>
+</div>
+
+<!-- ════════════════════════════════════════
+     SCREEN 3: Trip Log
+════════════════════════════════════════ -->
+<div class="screen" id="screen-trips">
+  <div class="inner-header">
+    <h2>Trip Log</h2>
+    <span class="badge" id="trip-month">June 2026</span>
+  </div>
+  <div class="inner-body" id="trip-body">
+    <!-- populated by JS -->
+  </div>
+  <div class="tabs">
+    <button class="tab" onclick="showScreen('nav')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polygon points="3 11 22 2 13 21 11 13 3 11"/></svg>Navigate</button>
+    <button class="tab" onclick="showScreen('blacklist')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"/></svg>Avoided</button>
+    <button class="tab active" onclick="showScreen('trips')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>Trip Log</button>
+    <button class="tab" onclick="showScreen('prefs')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M19.07 4.93a10 10 0 010 14.14M4.93 4.93a10 10 0 000 14.14"/></svg>Settings</button>
+  </div>
+</div>
+
+<!-- ════════════════════════════════════════
+     SCREEN 4: Settings
+════════════════════════════════════════ -->
+<div class="screen" id="screen-prefs">
+  <div class="inner-header"><h2>Settings</h2></div>
+  <div class="inner-body">
+
+    <div class="section-label">Display</div>
+    <div class="card" style="margin-bottom:8px;">
+      <div class="toggle-row">
+        <div class="tr-icon" style="background:rgba(240,160,61,0.12)"><svg viewBox="0 0 24 24" fill="none" stroke="#f0a03d" stroke-width="2" stroke-linecap="round" width="20" height="20"><path d="M12 22s-8-4.5-8-11.8A8 8 0 0112 2a8 8 0 018 8.2c0 7.3-8 11.8-8 11.8z"/><circle cx="12" cy="10" r="3"/></svg></div>
+        <div class="tr-text"><strong>Always show destination</strong><span>Keeps full address visible while navigating</span></div>
+        <button class="toggle on" id="t-dest" onclick="toggleDest(this)"></button>
+      </div>
+    </div>
+    <div class="card" style="margin-bottom:8px;">
+      <div class="toggle-row">
+        <div class="tr-icon" style="background:rgba(61,142,240,0.12)"><svg viewBox="0 0 24 24" fill="none" stroke="#3d8ef0" stroke-width="2" stroke-linecap="round" width="20" height="20"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg></div>
+        <div class="tr-text"><strong>Show arrival time</strong><span>Displays "10:23" instead of "42 min"</span></div>
+        <button class="toggle on" id="t-arr" onclick="togglePref(this)"></button>
+      </div>
+    </div>
+
+    <div class="section-label">My Maximum Speed</div>
+    <div class="card">
+      <div class="speed-row">
+        <div><div style="font-size:14px;font-weight:600;">Motorway cap</div><div style="font-size:11px;color:var(--muted)">Used to calculate your real ETA</div></div>
+        <div><span class="speed-val" id="speed-display">56</span><span class="speed-unit">mph</span></div>
+      </div>
+      <input type="range" min="50" max="80" value="56" id="speed-slider" oninput="updateSpeed(this.value)">
+      <div class="speed-note">At <em id="speed-note-val">56</em> mph, RouteWise uses your cap for all ETAs — no more arriving 10 minutes later than shown.</div>
+    </div>
+
+    <div class="section-label">Vehicle</div>
+    <div class="card" style="margin-bottom:8px;">
+      <div class="profile-row">
+        <div class="pr-icon" style="background:rgba(61,142,240,0.12)"><svg viewBox="0 0 24 24" fill="none" stroke="#3d8ef0" stroke-width="2" stroke-linecap="round" width="20" height="20"><rect x="1" y="3" width="15" height="13" rx="2"/><path d="M16 8h4l3 3v4h-7V8z"/><circle cx="5.5" cy="18.5" r="2.5"/><circle cx="18.5" cy="18.5" r="2.5"/></svg></div>
+        <div class="tr-text"><strong>Vehicle MPG</strong><span>For fuel cost estimates</span></div>
+        <span class="pr-val">42 mpg</span>
+      </div>
+    </div>
+    <div class="card" style="margin-bottom:8px;">
+      <div class="profile-row">
+        <div class="pr-icon" style="background:rgba(240,160,61,0.12)"><svg viewBox="0 0 24 24" fill="none" stroke="#f0a03d" stroke-width="2" stroke-linecap="round" width="20" height="20"><path d="M3 3h2l.4 2M7 13h10l4-8H5.4"/><circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/></svg></div>
+        <div class="tr-text"><strong>Fuel price</strong><span>Your local pump price</span></div>
+        <span class="pr-val">152p/L</span>
+      </div>
+    </div>
+    <div class="card" style="margin-bottom:8px;">
+      <div class="toggle-row">
+        <div class="tr-icon" style="background:rgba(61,191,122,0.12)"><svg viewBox="0 0 24 24" fill="none" stroke="#3dbf7a" stroke-width="2" stroke-linecap="round" width="20" height="20"><path d="M5 17H3a2 2 0 01-2-2V5a2 2 0 012-2h11a2 2 0 012 2v3"/><rect x="9" y="11" width="14" height="10" rx="2"/></svg></div>
+        <div class="tr-text"><strong>Towing mode</strong><span>Adjusts speed and avoids tight junctions</span></div>
+        <button class="toggle" onclick="togglePref(this)"></button>
+      </div>
+    </div>
+
+    <div class="section-label">Road Types to Avoid</div>
+    <div class="card" style="margin-bottom:8px;">
+      <div class="toggle-row">
+        <div class="tr-icon" style="background:rgba(224,82,82,0.12)"><svg viewBox="0 0 24 24" fill="none" stroke="#e05252" stroke-width="2" stroke-linecap="round" width="20" height="20"><path d="M4 17l4-8 4 8M10 13h4m2-4l4 8"/></svg></div>
+        <div class="tr-text"><strong>Single-track country lanes</strong><span>One-car-wide roads with passing places</span></div>
+        <button class="toggle on" onclick="togglePref(this)"></button>
+      </div>
+    </div>
+    <div class="card" style="margin-bottom:8px;">
+      <div class="toggle-row">
+        <div class="tr-icon" style="background:rgba(240,160,61,0.12)"><svg viewBox="0 0 24 24" fill="none" stroke="#f0a03d" stroke-width="2" stroke-linecap="round" width="20" height="20"><path d="M3 17l9-13 9 13H3z"/></svg></div>
+        <div class="tr-text"><strong>Steep gradients</strong><span>Roads over 15% incline</span></div>
+        <button class="toggle" onclick="togglePref(this)"></button>
+      </div>
+    </div>
+    <div class="card" style="margin-bottom:8px;">
+      <div class="toggle-row">
+        <div class="tr-icon" style="background:rgba(61,142,240,0.12)"><svg viewBox="0 0 24 24" fill="none" stroke="#3d8ef0" stroke-width="2" stroke-linecap="round" width="20" height="20"><rect x="2" y="12" width="20" height="8" rx="2"/><path d="M6 12V8a6 6 0 0112 0v4"/></svg></div>
+        <div class="tr-text"><strong>Toll roads</strong><span>Bridges, tunnels, congestion zones</span></div>
+        <button class="toggle on" onclick="togglePref(this)"></button>
+      </div>
+    </div>
+
+    <div class="section-label">Business Mileage</div>
+    <div class="card" style="margin-bottom:8px;">
+      <div class="toggle-row">
+        <div class="tr-icon" style="background:rgba(61,191,122,0.12)"><svg viewBox="0 0 24 24" fill="none" stroke="#3dbf7a" stroke-width="2" stroke-linecap="round" width="20" height="20"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/></svg></div>
+        <div class="tr-text"><strong>Auto-log business trips</strong><span>Tag journeys for HMRC mileage claims</span></div>
+        <button class="toggle on" onclick="togglePref(this)"></button>
+      </div>
+    </div>
+    <div class="card">
+      <div class="profile-row">
+        <div class="pr-icon" style="background:rgba(61,191,122,0.12)"><svg viewBox="0 0 24 24" fill="none" stroke="#3dbf7a" stroke-width="2" stroke-linecap="round" width="20" height="20"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 000 7h5a3.5 3.5 0 010 7H6"/></svg></div>
+        <div class="tr-text"><strong>HMRC rate</strong><span>Current approved mileage rate</span></div>
+        <span class="pr-val">45p/mi</span>
+      </div>
+    </div>
+
+  </div>
+  <div class="tabs">
+    <button class="tab" onclick="showScreen('nav')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polygon points="3 11 22 2 13 21 11 13 3 11"/></svg>Navigate</button>
+    <button class="tab" onclick="showScreen('blacklist')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"/></svg>Avoided</button>
+    <button class="tab" onclick="showScreen('trips')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>Trip Log</button>
+    <button class="tab active" onclick="showScreen('prefs')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M19.07 4.93a10 10 0 010 14.14M4.93 4.93a10 10 0 000 14.14"/></svg>Settings</button>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+// ── CONFIG ──
+const MAPBOX_TOKEN = 'pk.eyJ1IjoiY2Fyb2xpbmUxNTgiLCJhIjoiY21xcDJxMjE5MDEzeTJ4cjF1NWQzbzB5OCJ9.uQ0iruCEaaLP1JZDdbv0QA';
+const HMRC_RATE = 0.45;
+const MPG = 42;
+const FUEL_PRICE_PER_LITRE = 1.52;
+const LITRES_PER_GALLON = 4.546;
+
+mapboxgl.accessToken = MAPBOX_TOKEN;
+
+// ── STATE ──
+let map, userMarker, routeLayer;
+let userLng = null, userLat = null;
+let maxSpeed = 56;
+let showDestBar = true;
+let currentRoute = null;
+let tripStart = null, tripStartCoords = null;
+let tripDestName = '';
+let totalDistanceMetres = 0;
+let watchId = null;
+
+let roads = [];
+let nextRoadId = 1;
+let trips = [];
+
+// ── MAP INIT ──
+function initMap() {
+  map = new mapboxgl.Map({
+    container: 'map',
+    style: 'mapbox://styles/mapbox/dark-v11',
+    zoom: 13,
+    center: [-0.4, 51.5],
+    attributionControl: false
+  });
+
+  map.on('load', () => {
+    map.addSource('route', { type: 'geojson', data: { type: 'Feature', geometry: { type: 'LineString', coordinates: [] } } });
+    map.addLayer({ id: 'route-line', type: 'line', source: 'route', paint: { 'line-color': '#3d8ef0', 'line-width': 5, 'line-opacity': 0.9 } });
+    startGPS();
+  });
+}
+
+// ── GPS ──
+function startGPS() {
+  if (!navigator.geolocation) {
+    setStatus('GPS not available', 'bad');
+    hideLoading();
+    return;
+  }
+  watchId = navigator.geolocation.watchPosition(onPosition, onGPSError, {
+    enableHighAccuracy: true, maximumAge: 3000, timeout: 10000
+  });
+}
+
+function onPosition(pos) {
+  userLng = pos.coords.longitude;
+  userLat = pos.coords.latitude;
+
+  if (!userMarker) {
+    const el = document.createElement('div');
+    el.className = 'gps-dot';
+    userMarker = new mapboxgl.Marker({ element: el, anchor: 'center' })
+      .setLngLat([userLng, userLat])
+      .addTo(map);
+    map.flyTo({ center: [userLng, userLat], zoom: 14, speed: 1.2 });
+    hideLoading();
+    setStatus('GPS locked', 'ok');
+    document.getElementById('avoid-btn').style.display = 'flex';
+  } else {
+    userMarker.setLngLat([userLng, userLat]);
+  }
+
+  // track distance if trip active
+  if (tripStart && tripStartCoords) {
+    totalDistanceMetres += haversine(tripStartCoords[1], tripStartCoords[0], userLat, userLng);
+    tripStartCoords = [userLng, userLat];
+  }
+}
+
+function onGPSError(err) {
+  setStatus('GPS unavailable', 'bad');
+  hideLoading();
+}
+
+function setStatus(msg, type) {
+  const chip = document.getElementById('status-chip');
+  chip.textContent = msg;
+  chip.className = 'status-chip' + (type === 'ok' ? ' gps-ok' : type === 'bad' ? ' gps-bad' : '');
+  if (type === 'ok') setTimeout(() => { chip.style.display = 'none'; }, 3000);
+}
+
+function hideLoading() {
+  const l = document.getElementById('loading');
+  l.classList.add('hidden');
+  setTimeout(() => l.style.display = 'none', 400);
+}
+
+function recenter() {
+  if (userLng !== null) map.flyTo({ center: [userLng, userLat], zoom: 14, speed: 1.4 });
+}
+
+// ── ROUTING ──
+async function startRoute() {
+  const input = document.getElementById('dest-input').value.trim();
+  if (!input) { showToast('Enter a destination first', '#7a8aa8'); return; }
+  if (userLng === null) { showToast('Waiting for GPS…', '#7a8aa8'); return; }
+
+  const btn = document.getElementById('go-btn');
+  btn.textContent = '…'; btn.disabled = true;
+
+  try {
+    // Geocode destination
+    const geoRes = await fetch(`https://api.mapbox.com/geocoding/v5/mapbox.places/${encodeURIComponent(input)}.json?country=GB&proximity=${userLng},${userLat}&access_token=${MAPBOX_TOKEN}`);
+    const geoData = await geoRes.json();
+    if (!geoData.features || geoData.features.length === 0) {
+      showToast('Destination not found — try a postcode', '#e05252');
+      btn.textContent = 'Go'; btn.disabled = false; return;
+    }
+    const dest = geoData.features[0];
+    const [destLng, destLat] = dest.center;
+    const destName = dest.place_name;
+
+    // Get route
+    const routeRes = await fetch(`https://api.mapbox.com/directions/v5/mapbox/driving/${userLng},${userLat};${destLng},${destLat}?steps=true&geometries=geojson&overview=full&access_token=${MAPBOX_TOKEN}`);
+    const routeData = await routeRes.json();
+    if (!routeData.routes || routeData.routes.length === 0) {
+      showToast('Could not find a route', '#e05252');
+      btn.textContent = 'Go'; btn.disabled = false; return;
+    }
+
+    const route = routeData.routes[0];
+    currentRoute = route;
+    tripDestName = destName;
+
+    // Draw route
+    map.getSource('route').setData({ type: 'Feature', geometry: route.geometry });
+
+    // Fit map to route
+    const coords = route.geometry.coordinates;
+    const bounds = coords.reduce((b, c) => b.extend(c), new mapboxgl.LngLatBounds(coords[0], coords[0]));
+    map.fitBounds(bounds, { padding: 60, duration: 800 });
+
+    // ETA using custom speed
+    const distanceMiles = route.distance * 0.000621371;
+    const durationAtMySpeed = (distanceMiles / maxSpeed) * 60; // minutes
+    const eta = calcArrival(durationAtMySpeed);
+
+    document.getElementById('eta-time').textContent = formatDuration(durationAtMySpeed);
+    document.getElementById('eta-speed-label').textContent = `at your ${maxSpeed} mph`;
+    document.getElementById('eta-arr').textContent = eta;
+    document.getElementById('eta-overlay').style.display = 'flex';
+
+    // Destination bar
+    document.getElementById('dest-display').textContent = destName;
+
+    // Turn instruction
+    if (route.legs[0] && route.legs[0].steps[0]) {
+      const step = route.legs[0].steps[0];
+      document.getElementById('turn-instruction').textContent = step.maneuver.instruction || 'Continue';
+      document.getElementById('turn-road').textContent = step.name || '';
+      document.getElementById('turn-dist').textContent = formatDist(step.distance);
+      document.getElementById('turn-bar').style.display = 'flex';
+    }
+
+    // Start trip log
+    tripStart = new Date();
+    tripStartCoords = [userLng, userLat];
+    totalDistanceMetres = 0;
+
+    showToast('Route set — have a safe journey!', '#3dbf7a');
+
+  } catch(e) {
+    showToast('Routing error — check connection', '#e05252');
+  }
+  btn.textContent = 'Go'; btn.disabled = false;
+}
+
+// ── UTILITIES ──
+function calcArrival(mins) {
+  const d = new Date(Date.now() + mins * 60000);
+  return d.getHours().toString().padStart(2,'0') + ':' + d.getMinutes().toString().padStart(2,'0');
+}
+function formatDuration(mins) {
+  if (mins < 60) return Math.round(mins) + ' min';
+  return Math.floor(mins/60) + 'h ' + Math.round(mins%60) + 'm';
+}
+function formatDist(metres) {
+  if (metres < 1000) return Math.round(metres) + ' m';
+  return (metres/1609.34).toFixed(1) + ' mi';
+}
+function haversine(lat1,lon1,lat2,lon2) {
+  const R=6371000, dLat=(lat2-lat1)*Math.PI/180, dLon=(lon2-lon1)*Math.PI/180;
+  const a=Math.sin(dLat/2)**2+Math.cos(lat1*Math.PI/180)*Math.cos(lat2*Math.PI/180)*Math.sin(dLon/2)**2;
+  return R*2*Math.atan2(Math.sqrt(a),Math.sqrt(1-a));
+}
+
+// ── AVOID ROAD ──
+const roadNameSamples = ["Vinehall Road","Mill Lane","Pump Lane","Cackle Street","Hook Lane","Sheepwash Lane","Darwell Hill","Bodiam Road","Powder Mill Lane"];
+let avoidIdx = 0;
+
+function avoidCurrentRoad() {
+  const name = roadNameSamples[avoidIdx % roadNameSamples.length];
+  avoidIdx++;
+  roads.push({ id: nextRoadId++, name, sub: 'Near current location · Added just now', reason: 'Single-track', warn: false });
+  renderBlacklist();
+  showToast(`"${name}" blocked — rerouting`, '#e05252');
+}
+
+// ── BLACKLIST ──
+function renderBlacklist() {
+  const list = document.getElementById('blacklist-list');
+  document.getElementById('road-count').textContent = roads.length + (roads.length===1?' road':' roads');
+  if (roads.length === 0) {
+    list.innerHTML = `<div class="empty"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.5" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><path d="M8 12h8"/></svg>No roads blocked yet.<br>Tap the <strong style="color:var(--danger)">✕</strong> button while navigating<br>to add a road.</div>`;
+    return;
+  }
+  list.innerHTML = roads.map(r => `
+    <div class="card road-item" id="road-${r.id}">
+      <div class="ri-icon"><svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"/></svg></div>
+      <div class="ri-info">
+        <div class="ri-name">${r.name}</div>
+        <div class="ri-sub">${r.sub}</div>
+        <span class="tag ${r.warn?'tag-warn':'tag-bad'}">${r.warn?'⚠ Warn only':'🚫 '+r.reason}</span>
+      </div>
+      <div class="ri-actions">
+        <button class="ri-btn ${r.warn?'warn-active':''}" onclick="toggleWarn(${r.id})" title="${r.warn?'Switch to block':'Warn only'}">
+          <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round"><path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+        </button>
+        <button class="ri-btn del" onclick="removeRoad(${r.id})" title="Unblock">
+          <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4h6v2"/></svg>
+        </button>
+      </div>
+    </div>`).join('');
+}
+
+function toggleWarn(id) {
+  const r = roads.find(r=>r.id===id); if(!r) return;
+  r.warn = !r.warn; renderBlacklist();
+  showToast(r.warn?`"${r.name}" set to warn only`:`"${r.name}" set to block`, r.warn?'#f0a03d':'#e05252');
+}
+function removeRoad(id) {
+  roads = roads.filter(r=>r.id!==id); renderBlacklist();
+  showToast('Road unblocked', '#3dbf7a');
+}
+
+// ── TRIP LOG ──
+function endTripAndLog() {
+  if (!tripStart || totalDistanceMetres < 50) return;
+  const miles = totalDistanceMetres * 0.000621371;
+  const durationMin = (Date.now() - tripStart.getTime()) / 60000;
+  const avgMph = miles / (durationMin / 60);
+  const litres = (miles / MPG) * LITRES_PER_GALLON;
+  const fuelCost = litres * FUEL_PRICE_PER_LITRE;
+  const hmrc = miles * HMRC_RATE;
+  const predictedMin = (miles / maxSpeed) * 60;
+
+  trips.unshift({ dest: tripDestName, date: tripStart, miles, durationMin, avgMph, litres, fuelCost, hmrc, predictedMin });
+  tripStart = null; tripStartCoords = null; totalDistanceMetres = 0;
+  renderTrips();
+}
+
+function renderTrips() {
+  const body = document.getElementById('trip-body');
+
+  // Add some demo trips if empty
+  const displayTrips = trips.length > 0 ? trips : [
+    { dest:'Robertsbridge → Sevenoaks', date: new Date(Date.now()-3600000), miles:28.4, durationMin:42, avgMph:54, litres:2.1, fuelCost:3.19, hmrc:12.78, predictedMin:38 },
+    { dest:'Robertsbridge → Cranbrook', date: new Date(Date.now()-86400000), miles:11.2, durationMin:24, avgMph:47, litres:0.8, fuelCost:1.22, hmrc:5.04, predictedMin:22 }
+  ];
+
+  const totalMiles = displayTrips.reduce((s,t)=>s+t.miles,0);
+  const totalFuel  = displayTrips.reduce((s,t)=>s+t.fuelCost,0);
+  const totalHmrc  = displayTrips.reduce((s,t)=>s+t.hmrc,0);
+
+  body.innerHTML = `
+    <div class="summary-grid">
+      <div class="sum-box"><div class="stat-v" style="color:var(--accent)">${totalMiles.toFixed(0)}</div><div class="stat-l">miles this month</div></div>
+      <div class="sum-box"><div class="stat-v" style="color:var(--accent2)">£${totalFuel.toFixed(0)}</div><div class="stat-l">est. fuel cost</div></div>
+      <div class="sum-box"><div class="stat-v" style="color:var(--success)">£${totalHmrc.toFixed(0)}</div><div class="stat-l">HMRC mileage</div></div>
+    </div>
+    ${displayTrips.map((t,i) => `
+    <div class="card" style="margin-bottom:8px;">
+      <div class="trip-header">
+        <div><div class="trip-title">${t.dest || 'Journey ' + (i+1)}</div><div class="trip-date">${formatTripDate(t.date)}</div></div>
+        <div class="trip-bdg">Business</div>
+      </div>
+      <div class="eta-compare">
+        <span class="ec-muted">Predicted</span>
+        <span class="ec-mono">${formatDuration(t.predictedMin)}</span>
+        <span style="color:var(--border)">·</span>
+        <span class="ec-muted">Actual</span>
+        <span class="ec-mono">${formatDuration(t.durationMin)}</span>
+        <span class="ec-diff">+${Math.round(t.durationMin-t.predictedMin)} min</span>
+      </div>
+      <div class="stat-grid">
+        <div class="stat-box"><div class="stat-v" style="color:var(--accent)">${t.miles.toFixed(1)}</div><div class="stat-l">miles driven</div></div>
+        <div class="stat-box"><div class="stat-v">${Math.round(t.avgMph)}</div><div class="stat-l">avg mph</div></div>
+        <div class="stat-box"><div class="stat-v" style="color:var(--accent2)">${t.litres.toFixed(1)} L</div><div class="stat-l">est. fuel used</div></div>
+        <div class="stat-box"><div class="stat-v" style="color:var(--success)">£${t.hmrc.toFixed(2)}</div><div class="stat-l">HMRC claim</div></div>
+      </div>
+      <div class="export-row">
+        <button class="exp-btn" onclick="showToast('Downloading CSV…','#3dbf7a')"><svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>CSV</button>
+        <button class="exp-btn" onclick="showToast('Generating PDF…','#3dbf7a')"><svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>PDF</button>
+        <button class="exp-btn primary" onclick="showToast('HMRC report ready!','#3dbf7a')"><svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>HMRC Report</button>
+      </div>
+    </div>`).join('')}`;
+}
+
+function formatTripDate(d) {
+  const now = new Date();
+  const diff = now - d;
+  if (diff < 86400000) return 'Today · departed ' + d.getHours().toString().padStart(2,'0') + ':' + d.getMinutes().toString().padStart(2,'0');
+  if (diff < 172800000) return 'Yesterday';
+  return d.toLocaleDateString('en-GB', { day:'numeric', month:'short' });
+}
+
+// ── SETTINGS ──
+function updateSpeed(val) {
+  maxSpeed = parseInt(val);
+  document.getElementById('speed-display').textContent = val;
+  document.getElementById('speed-note-val').textContent = val;
+  // update ETA if route active
+  if (currentRoute) {
+    const miles = currentRoute.distance * 0.000621371;
+    const mins = (miles / maxSpeed) * 60;
+    document.getElementById('eta-time').textContent = formatDuration(mins);
+    document.getElementById('eta-speed-label').textContent = `at your ${maxSpeed} mph`;
+    document.getElementById('eta-arr').textContent = calcArrival(mins);
+  }
+}
+
+function togglePref(btn) { btn.classList.toggle('on'); }
+
+function toggleDest(btn) {
+  btn.classList.toggle('on');
+  const bar = document.getElementById('dest-bar');
+  showDestBar = btn.classList.contains('on');
+  bar.classList.toggle('hidden', !showDestBar);
+  showToast(showDestBar ? 'Destination bar on' : 'Destination bar off', showDestBar ? '#3dbf7a' : '#7a8aa8');
+}
+
+// ── SCREENS ──
+function showScreen(name) {
+  document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+  document.getElementById('screen-' + name).classList.add('active');
+  document.querySelectorAll('.tabs').forEach(tabGroup => {
+    const map = { nav:0, blacklist:1, trips:2, prefs:3 };
+    tabGroup.querySelectorAll('.tab').forEach((t,i) => t.classList.toggle('active', i === map[name]));
+  });
+  if (name === 'blacklist') renderBlacklist();
+  if (name === 'trips') renderTrips();
+  if (name === 'nav' && mapInstance) setTimeout(() => map.resize(), 50);
+}
+
+// ── TOAST ──
+function showToast(msg, color='#e05252') {
+  const t = document.getElementById('toast');
+  t.textContent = msg; t.style.background = color;
+  t.classList.add('show');
+  setTimeout(() => t.classList.remove('show'), 2600);
+}
+
+// ── BOOT ──
+document.getElementById('dest-input').addEventListener('keydown', e => { if (e.key === 'Enter') startRoute(); });
+window.addEventListener('load', () => {
+  renderTrips();
+  renderBlacklist();
+  initMap();
+});
+
+// End trip when user navigates away from nav screen
+// (in real app this would be an explicit "End Journey" button)
+</script>
+</body>
+</html>
